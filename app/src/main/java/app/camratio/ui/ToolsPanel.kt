@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -127,7 +128,15 @@ private fun PhoneTab(m: CameraModel) {
     val report = m.report()
     Label("What this phone lets Cam Ratio do", Modifier.padding(vertical = 6.dp), color = Ink.dim, size = 13.sp)
     Text(report, color = Ink.text, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace)
-    Chip("Share this report", true, Modifier.padding(top = 10.dp)) { share(context, "Cam Ratio phone report", report) }
+    var licences by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("Share this report", true) { share(context, "Cam Ratio phone report", report) }
+        Chip("Licences", false) { licences = !licences }
+    }
+    if (licences) {
+        val text = remember { context.assets.open("licenses.txt").bufferedReader().use { it.readText() } }
+        Text(text, Modifier.padding(top = 10.dp), color = Ink.dim, fontSize = 10.sp, lineHeight = 14.sp)
+    }
 }
 
 private fun share(context: Context, title: String, text: String) {
