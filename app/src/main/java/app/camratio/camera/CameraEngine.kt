@@ -29,6 +29,8 @@ import android.util.Range
 import android.util.Rational
 import android.util.Size
 import android.view.Surface
+import app.camratio.core.BurstPlan
+import app.camratio.core.BurstPlans
 import app.camratio.core.Exposure
 import app.camratio.core.Frame
 import app.camratio.core.Lens
@@ -62,6 +64,8 @@ data class ManualSettings(
     val afPoint: Pt? = null,
     val aePoint: Pt? = null,
     val smooth60: Boolean = true,
+    /** Keeps colours the same from picture to picture, for panoramas. */
+    val wbLock: Boolean = false,
 )
 
 enum class FocusState { IDLE, SEARCHING, LOCKED, FAILED }
@@ -79,10 +83,26 @@ data class LiveInfo(
 
 class Shot(val jpeg: Image?, val raw: Image?, val result: CaptureResult, val chars: CameraCharacteristics)
 
+/** What this phone can handle in one burst. */
+data class BurstLimits(val frames: Int, val pixels: Long)
+
+/**
+ * The frames of one burst, normal ones first. They sit in the camera's own memory, so [close] them soon.
+ * Phones that cannot deliver plain frames give JPEGs instead.
+ */
+class Burst(
+    val images: List<Image>, val normal: Int, val darkStops: Float, val iso: Int, val ns: Long, val chars: CameraCharacteristics,
+) {
+    fun close() = images.forEach { runCatching { it.close() } }
+}
+
+/** What the app knows about the scene when the shutter is pressed. */
+data class BurstWish(val night: Boolean, val steady: Boolean, val washedOut: Float, val offset: Float)
+
 /**
  * Owns the camera. All camera work happens on one background thread, so nothing here needs locks.
  */
-class CameraEngine(context: Context, private val listener: Listener) {
+class CameraEngine(context: Context, private val limits: BurstLimits, private val listener: Listener) {
     interface Listener {
         fun onReady(lenses: List<Lens>, main: CameraCaps)
         fun onLens(lens: Lens, caps: CameraCaps)
@@ -90,6 +110,8 @@ class CameraEngine(context: Context, private val listener: Listener) {
         /** Size of the preview buffer, and the extra brightness the preview needs. */
         fun onPreviewSize(size: Size)
         fun onPreviewGain(gain: Float)
+        /** The phone must be held still for this long. */
+        fun onBurst(ns: Long)
         fun onError(message: String)
     }
 
@@ -130,6 +152,23 @@ class CameraEngine(context: Context, private val listener: Listener) {
     private var tapFocusing = false
 
     private var pending: Pending? = null
+
+    /** True when the session is set up for bursts instead of single photos. */
+    private var smart = false
+    private var burstReader: ImageReader? = null
+    /** Set once a lens has refused plain full-size frames, so it is not asked again. */
+    private val noYuv = HashSet<String>()
+    private var collecting: Collecting? = null
+
+    private class Collecting(val plan: BurstPlan, val chars: CameraCharacteristics, val done: (Burst?) -> Unit) {
+        val images = ArrayList<Image>()
+        /** Sensor time to place in the plan. */
+        val place = HashMap<Long, Int>()
+        val lost = HashSet<Int>()
+        var iso = 0
+        var ns = 0L
+        val complete get() = place.size + lost.size >= plan.frames.size && images.size >= place.size
+    }
 
     private class Pending(
         val wantJpeg: Boolean, val wantRaw: Boolean, val physicalId: String?,
@@ -186,7 +225,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
     /** Brightness of the preview, measured by the renderer a few times a second. */
     fun onLevel(level: Float) = post {
         val ae = softAe ?: return@post
-        if (settings.aeLock || pending != null || session == null) return@post
+        if (settings.aeLock || pending != null || collecting != null || session == null) return@post
         if (!usesSoftAe()) {
             // Learn how bright the phone itself likes this scene, so taking over causes no jump.
             if (settings.iso == null) {
@@ -199,12 +238,29 @@ class CameraEngine(context: Context, private val listener: Listener) {
         queueApply()
     }
 
+    /** Bursts and single photos need different camera set-ups, so changing this restarts the preview. */
+    fun setSmart(on: Boolean) = post {
+        if (smart == on) return@post
+        smart = on
+        val d = device ?: return@post
+        generation++
+        pending?.let { finish(it, false) }
+        collecting?.let { finish(it, false) }
+        session = null
+        createSession(d, withRaw = !on)
+    }
+
+    fun takeBurst(wish: BurstWish, done: (Burst?) -> Unit) = post {
+        if (session == null || !smart || collecting != null) return@post done(null)
+        waitForFocus { burst(wish, done) }
+    }
+
     /** [turn] is how far the phone is turned clockwise from upright: 0, 90, 180 or 270. */
     fun takePhoto(format: PhotoFormat, turn: Int, done: (Shot?) -> Unit) = post {
         val s = session
         val d = device
         val c = caps
-        if (s == null || d == null || c == null || pending != null) return@post done(null)
+        if (s == null || d == null || c == null || pending != null || smart) return@post done(null)
         waitForFocus { shoot(s, d, c, format, turn, done) }
     }
 
@@ -256,7 +312,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
                     if (gen != generation) return camera.close()
                     opening = false
                     device = camera
-                    post { createSession(camera, withRaw = true) }
+                    post { createSession(camera, withRaw = !smart) }
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
@@ -304,14 +360,36 @@ class CameraEngine(context: Context, private val listener: Listener) {
         generation++
         opening = false
         pending?.let { finish(it, false) }
+        collecting?.let { finish(it, false) }
         session = null
         runCatching { device?.close() }
         device = null
+        closeReaders()
+        tapFocusing = false
+    }
+
+    private fun closeReaders() {
         jpegReader?.close()
         rawReader?.close()
+        burstReader?.let(::retire)
         jpegReader = null
         rawReader = null
-        tapFocusing = false
+        burstReader = null
+    }
+
+    /** Frames of a burst may still be in use by the photo being made. Closing their reader would pull them away. */
+    private fun retire(r: ImageReader) {
+        r.setOnImageAvailableListener(null, null)
+        handler.postDelayed({ if (lent.none { it.first === r }) r.close() else retire(r) }, 500)
+    }
+
+    /** Images handed out, with the reader they came from. */
+    private val lent = java.util.concurrent.CopyOnWriteArrayList<Pair<ImageReader, Image>>()
+
+    /** Gives a burst's memory back to the camera. Safe from any thread. */
+    fun giveBack(b: Burst) {
+        b.close()
+        lent.removeAll { it.second in b.images }
     }
 
     private fun createSession(camera: CameraDevice, withRaw: Boolean) {
@@ -323,21 +401,34 @@ class CameraEngine(context: Context, private val listener: Listener) {
         val size = c.previewSize ?: return
         listener.onPreviewSize(size)
 
-        jpegReader?.close()
-        rawReader?.close()
-        jpegReader = c.jpegSize!!.let { ImageReader.newInstance(it.width, it.height, ImageFormat.JPEG, 4) }
-            .also { r -> r.setOnImageAvailableListener({ received(it, raw = false) }, handler) }
-        rawReader = c.rawSize?.takeIf { withRaw }
-            ?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 3) }
-            ?.also { r -> r.setOnImageAvailableListener({ received(it, raw = true) }, handler) }
+        closeReaders()
+        val yuv = if (smart && c.id !in noYuv) c.yuvSize(limits.pixels) else null
+        if (smart) {
+            val from = yuv ?: c.jpegSize!!
+            // One spare buffer, so the camera never waits for the app.
+            val room = (if (yuv != null) limits.frames else minOf(limits.frames, JPEG_FRAMES)) + 1
+            burstReader = ImageReader.newInstance(
+                from.width, from.height, if (yuv != null) ImageFormat.YUV_420_888 else ImageFormat.JPEG, room,
+            ).also { r -> r.setOnImageAvailableListener({ collected(it) }, handler) }
+        } else {
+            jpegReader = c.jpegSize!!.let { ImageReader.newInstance(it.width, it.height, ImageFormat.JPEG, 4) }
+                .also { r -> r.setOnImageAvailableListener({ received(it, raw = false) }, handler) }
+            rawReader = c.rawSize?.takeIf { withRaw }
+                ?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 3) }
+                ?.also { r -> r.setOnImageAvailableListener({ received(it, raw = true) }, handler) }
+        }
 
-        val outputs = listOfNotNull(preview, jpegReader!!.surface, rawReader?.surface).map {
+        val outputs = listOfNotNull(preview, burstReader?.surface, jpegReader?.surface, rawReader?.surface).map {
             OutputConfiguration(it).apply { if (physical != null) setPhysicalCameraId(physical) }
         }
         val gen = generation
         fun failed() {
             if (gen != generation) return
             when {
+                yuv != null -> {
+                    noYuv += c.id
+                    post { createSession(camera, withRaw = false) }
+                }
                 rawReader != null -> post { createSession(camera, withRaw = false) }
                 physical != null -> {
                     // This phone will not stream the lens on its own. Reach it by zooming instead.
@@ -500,7 +591,10 @@ class CameraEngine(context: Context, private val listener: Listener) {
             WbPreset.TUNGSTEN -> CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT
             WbPreset.FLUORESCENT -> CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT
         }
-        if (s.kelvin == null && mode in c.awbModes) return b.set(CaptureRequest.CONTROL_AWB_MODE, mode)
+        if (s.kelvin == null && mode in c.awbModes) {
+            b.set(CaptureRequest.CONTROL_AWB_LOCK, s.wbLock)
+            return b.set(CaptureRequest.CONTROL_AWB_MODE, mode)
+        }
         val k = s.kelvin ?: s.wb.kelvin ?: return
         val cct = c.cct
         val matrices = if (c.manualPost) kelvinMatrices(c, k) else null
@@ -656,6 +750,94 @@ class CameraEngine(context: Context, private val listener: Listener) {
         handler.postDelayed({ finish(p, false) }, limit)
     }
 
+    private fun burst(wish: BurstWish, done: (Burst?) -> Unit) {
+        val s = session ?: return done(null)
+        val d = device ?: return done(null)
+        val c = caps ?: return done(null)
+        val reader = burstReader ?: return done(null)
+        if (collecting != null) return done(null)
+        val jpeg = reader.imageFormat == ImageFormat.JPEG
+        val scene = BurstPlans.Scene(
+            lastIso, lastNs, wish.washedOut, wish.offset, wish.steady,
+            c.iso.lower, c.iso.upper, c.exposure.lower, c.exposure.upper, c.manualSensor, reader.maxImages - 1,
+        )
+        val plan = if (wish.night) BurstPlans.night(scene) else BurstPlans.auto(scene)
+        val now = Collecting(plan, c.chars, done)
+        collecting = now
+        listener.onBurst(plan.totalNs)
+        try {
+            val requests = plan.frames.mapIndexed { i, f ->
+                val b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+                b.addTarget(reader.surface)
+                fill(b, still = true)
+                if (f.iso != null && f.ns != null) {
+                    b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                    b.set(CaptureRequest.SENSOR_SENSITIVITY, f.iso)
+                    b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, f.ns)
+                    b.set(CaptureRequest.SENSOR_FRAME_DURATION, f.ns)
+                } else b.set(CaptureRequest.CONTROL_AE_LOCK, true)
+                b.set(CaptureRequest.CONTROL_AWB_LOCK, true)
+                if (jpeg) {
+                    b.set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+                    b.set(CaptureRequest.JPEG_ORIENTATION, 0)
+                } else {
+                    // The merge removes noise better than the phone's own filter, which smears detail and slows the burst.
+                    val quiet = listOf(CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL, CameraMetadata.NOISE_REDUCTION_MODE_FAST)
+                    quiet.firstOrNull { it in c.quietModes }?.let { b.set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
+                    val edge = listOf(CameraMetadata.EDGE_MODE_OFF, CameraMetadata.EDGE_MODE_FAST)
+                    edge.firstOrNull { it in c.edgeModes }?.let { b.set(CaptureRequest.EDGE_MODE, it) }
+                }
+                b.setTag(i)
+                b.build()
+            }
+            s.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(x: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                    val i = r.tag as Int
+                    val time = result.get(CaptureResult.SENSOR_TIMESTAMP)
+                    if (time == null) now.lost += i else now.place[time] = i
+                    if (i == 0) {
+                        now.iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: lastIso
+                        now.ns = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: lastNs
+                    }
+                    if (now.complete) finish(now, true)
+                }
+
+                override fun onCaptureFailed(x: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                    now.lost += r.tag as Int
+                    if (now.complete) finish(now, true)
+                }
+            }, handler)
+        } catch (e: Exception) {
+            Log.w(TAG, "burst failed", e)
+            return finish(now, false)
+        }
+        // If a frame never arrives, use the ones that did.
+        handler.postDelayed({ finish(now, true) }, plan.totalNs / 1_000_000 * 2 + 6_000)
+    }
+
+    private fun collected(reader: ImageReader) {
+        val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return
+        val now = collecting ?: return image.close()
+        lent += reader to image
+        now.images += image
+        if (now.complete) finish(now, true)
+    }
+
+    private fun finish(c: Collecting, ok: Boolean) {
+        if (collecting !== c) return
+        collecting = null
+        val placed = c.images.mapNotNull { i -> c.place[i.timestamp]?.let { it to i } }.sortedBy { it.first }
+        // Some phones stamp images differently from results. Frames still arrive in order.
+        val all = if (placed.size == c.images.size) placed else c.images.sortedBy { it.timestamp }.mapIndexed { i, x -> i to x }
+        val normal = all.count { it.first < c.plan.normal }
+        val b = Burst(all.map { it.second }, normal, c.plan.darkStops, c.iso, c.ns, c.chars)
+        if (ok && normal > 0) c.done(b) else {
+            giveBack(b)
+            c.done(null)
+        }
+        queueApply()
+    }
+
     private fun received(reader: ImageReader, raw: Boolean) {
         val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return
         val p = pending
@@ -678,6 +860,8 @@ class CameraEngine(context: Context, private val listener: Listener) {
 
     companion object {
         private const val TAG = "CamRatio"
+        /** Phones that only give JPEGs are the slow ones, so keep it short. */
+        private const val JPEG_FRAMES = 4
         val KELVIN: Range<Int> = Range(2000, 10000)
     }
 }

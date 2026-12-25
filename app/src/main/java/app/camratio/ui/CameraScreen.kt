@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +75,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.camratio.CameraModel
 import app.camratio.Drive
+import app.camratio.Mode
+import app.camratio.Sweep
 import app.camratio.camera.FocusState
 import app.camratio.core.Exposure
 import app.camratio.core.Focus
@@ -108,7 +112,7 @@ fun CameraScreen(m: CameraModel, glView: GLSurfaceView) {
         turn.animateTo(turn.value + d, tween(260))
     }
 
-    BackHandler(tools || m.clean || strip != Strip.OVERLAYS) {
+    BackHandler(m.photo3d == null && (tools || m.clean || strip != Strip.OVERLAYS)) {
         when {
             tools -> tools = false
             m.clean -> m.setCleanView(false)
@@ -118,20 +122,22 @@ fun CameraScreen(m: CameraModel, glView: GLSurfaceView) {
 
     CompositionLocalProvider(LocalTurn provides { turn.value }) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Ink.black).windowInsetsPadding(WindowInsets.displayCutout)) {
-            val finderHeight = min(maxWidth * 4 / 3, maxHeight - 262.dp)
+            val finderHeight = min(maxWidth * 4 / 3, maxHeight - 278.dp)
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (m.clean) Spacer(Modifier.height(48.dp))
                 else TopBar(m, haptics, strip, ::toggle, onTools = { tools = true })
                 Viewfinder(m, glView, haptics, Modifier.size(finderHeight * 3 / 4, finderHeight)) { strip = Strip.ZOOM }
                 if (!m.clean) {
-                    Params(m, strip, ::toggle)
-                    Box(Modifier.fillMaxWidth().height(76.dp), Alignment.Center) { StripContent(m, strip, haptics) }
+                    if (m.mode == Mode.PRO) Params(m, strip, ::toggle) else SmartParams(m, strip, ::toggle)
+                    Box(Modifier.fillMaxWidth().height(70.dp), Alignment.Center) { StripContent(m, strip, haptics) }
                 }
+                if (!m.clean) ModeBar(m, haptics) { strip = Strip.OVERLAYS }
                 Spacer(Modifier.weight(1f))
                 ShutterRow(m, haptics, strip, ::toggle)
                 Spacer(Modifier.weight(1f))
             }
             m.message?.let { Toast(it, Modifier.align(Alignment.TopCenter).padding(top = 60.dp)) }
+            m.photo3d?.let { Viewer3d(m, it) }
             if (tools) ToolsPanel(m, haptics, onClose = { tools = false })
             m.crash?.let { CrashPanel(it, m::dismissCrash) }
         }
@@ -148,7 +154,7 @@ private fun Toast(text: String, modifier: Modifier) = Box(
 private fun TopBar(m: CameraModel, h: Haptics, strip: Strip, toggle: (Strip) -> Unit, onTools: () -> Unit) =
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         val each = Modifier.weight(1f).fillMaxHeight()
-        TopItem(m.format.label, "Photo format", each, on = m.format.raw) { h.click(); m.nextFormat() }
+        if (m.mode == Mode.PRO) TopItem(m.format.label, "Photo format", each, on = m.format.raw) { h.click(); m.nextFormat() }
         TopItem(m.look.aspect.label, "Aspect ratio", each, on = strip == Strip.RATIO) { toggle(Strip.RATIO) }
         TopItem(m.settings.meter.label, "Metering", each, on = strip == Strip.METER) { toggle(Strip.METER) }
         TopItem("CLEAN", "Clean view", each) { h.click(); m.setCleanView(true) }
@@ -245,6 +251,11 @@ private fun Viewfinder(m: CameraModel, glView: GLSurfaceView, h: Haptics, modifi
                 Small("RESET POINT", false) { h.click(); m.clearPoints() }
             }
         }
+        m.sweep?.let { SweepGuide(it, Modifier.align(Alignment.TopCenter).padding(top = 90.dp, start = 24.dp, end = 24.dp).fillMaxWidth()) }
+        if (m.holdMs > 500) Label(
+            "Hold still", Modifier.align(Alignment.Center).clip(CircleShape).background(Color.Black.copy(alpha = .6f))
+                .padding(horizontal = 18.dp, vertical = 10.dp), size = 16.sp, weight = FontWeight.SemiBold,
+        )
         if (m.countdown > 0) Label(
             "${m.countdown}", Modifier.align(Alignment.Center).upright(), size = 96.sp, weight = FontWeight.Light,
         )
@@ -334,7 +345,7 @@ private fun Markers(m: CameraModel, h: Haptics, w: Float, ht: Float) {
 
 @Composable
 private fun Params(m: CameraModel, strip: Strip, toggle: (Strip) -> Unit) =
-    Row(Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 4.dp)) {
+    Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 4.dp)) {
         val s = m.settings
         val each = Modifier.weight(1f).fillMaxHeight()
         Param("ISO", if (m.live.iso > 0) "${s.iso ?: m.live.iso}" else "–", s.iso != null, strip == Strip.ISO, each) { toggle(Strip.ISO) }
@@ -354,6 +365,71 @@ private fun Params(m: CameraModel, strip: Strip, toggle: (Strip) -> Unit) =
             s.focusDiopters != null, strip == Strip.FOCUS, each,
         ) { toggle(Strip.FOCUS) }
     }
+
+/** The automatic modes show what the camera chose, and leave brightness to change. */
+@Composable
+private fun SmartParams(m: CameraModel, strip: Strip, toggle: (Strip) -> Unit) =
+    Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val ev = m.settings.evThirds
+        Param("EV", Exposure.evLabel(ev), ev != 0, strip == Strip.EV, Modifier.weight(1f).fillMaxHeight()) { toggle(Strip.EV) }
+        Label(
+            m.mode.hint, Modifier.weight(3f), color = Ink.dim, size = 12.sp, maxLines = 2, align = TextAlign.Center,
+        )
+        Param("ZOOM", Lenses.factorLabel(m.settings.zoom) + "x", false, strip == Strip.ZOOM, Modifier.weight(1f).fillMaxHeight()) { toggle(Strip.ZOOM) }
+    }
+
+@Composable
+private fun ModeBar(m: CameraModel, h: Haptics, onChange: () -> Unit) =
+    Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        for (x in Mode.entries) {
+            val on = x == m.mode
+            Centered(
+                Modifier.weight(1f).fillMaxHeight().press(enabled = !m.running) { h.click(); m.pick(x); onChange() }
+                    .semantics { contentDescription = "${x.label} mode"; selected = on },
+            ) {
+                Box(
+                    Modifier.clip(CircleShape).background(if (on) Ink.amber else Color.Transparent).padding(horizontal = 8.dp, vertical = 5.dp),
+                ) { Label(x.label, color = if (on) Ink.black else Ink.text, size = 12.sp, weight = FontWeight.SemiBold) }
+            }
+        }
+    }
+
+/** Shows which way to turn, how far the panorama reaches, and whether the phone is drifting up or down. */
+@Composable
+private fun SweepGuide(s: Sweep, modifier: Modifier) = Column(
+    modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .6f)).padding(14.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    val off = abs(s.drift) > .7f
+    Label(
+        when {
+            s.tooFast -> "Slower"
+            s.drift > .7f -> "Tilt down a little"
+            s.drift < -.7f -> "Tilt up a little"
+            s.direction == 0 -> "Turn slowly left or right"
+            else -> "Keep turning. Tap to finish"
+        },
+        color = if (s.tooFast || off) Ink.amber else Ink.text, size = 14.sp, weight = FontWeight.SemiBold,
+    )
+    Spacer(Modifier.height(10.dp))
+    Canvas(Modifier.fillMaxWidth().height(44.dp)) {
+        val mid = size.height / 2
+        drawLine(Ink.dim, Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())
+        val far = s.done.coerceIn(0f, 1f) * size.width
+        val from = when (s.direction) { 1 -> 0f; -1 -> size.width; else -> size.width / 2 }
+        val head = from + far * s.direction
+        drawRect(Ink.amber.copy(alpha = .35f), Offset(minOf(from, head), 6.dp.toPx()), Size(abs(head - from), size.height - 12.dp.toPx()))
+        // The arrow rides on the line when the phone is level.
+        val y = mid - s.drift.coerceIn(-1f, 1f) * (mid - 8.dp.toPx())
+        val a = 9.dp.toPx()
+        val c = if (off) Ink.amber else Color.White
+        for (way in if (s.direction == 0) listOf(-1, 1) else listOf(s.direction)) {
+            val tip = Offset((head + way * a * 1.6f).coerceIn(0f, size.width), y)
+            drawLine(c, tip, tip + Offset(-way * a, -a), 3.dp.toPx())
+            drawLine(c, tip, tip + Offset(-way * a, a), 3.dp.toPx())
+        }
+    }
+}
 
 /** Amber means set by hand; white means the camera is choosing. */
 @Composable
@@ -532,8 +608,8 @@ private fun ShutterRow(m: CameraModel, h: Haptics, strip: Strip, toggle: (Strip)
 @Composable
 private fun ShutterButton(m: CameraModel, h: Haptics) {
     val progress = remember { Animatable(0f) }
-    val long = m.settings.shutterNs?.takeIf { it > Exposure.SEC / 2 }
-    LaunchedEffect(m.capturing) {
+    val long = if (m.mode == Mode.PRO) m.settings.shutterNs?.takeIf { it > Exposure.SEC / 2 } else m.holdMs.takeIf { it > 300 }?.let { it * 1_000_000L }
+    LaunchedEffect(m.capturing, m.holdMs > 0) {
         progress.snapTo(0f)
         if (m.capturing && long != null) progress.animateTo(1f, tween((long / 1_000_000).toInt(), easing = LinearEasing))
     }
@@ -568,7 +644,13 @@ private fun Thumbnail(m: CameraModel) {
         Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(Ink.panel).border(1.dp, Ink.line, RoundedCornerShape(12.dp))
             .press(enabled = uri != null) { open(context, uri!!) { m.say("No gallery app can open this photo.") } }
             .semantics { contentDescription = "Last photo" },
-    ) { picture?.let { Image(it, null, Modifier.fillMaxSize().upright(), contentScale = ContentScale.Crop) } }
+    ) {
+        picture?.let { Image(it, null, Modifier.fillMaxSize().upright(), contentScale = ContentScale.Crop) }
+        if (m.working > 0) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)))
+            CircularProgressIndicator(Modifier.size(26.dp).semantics { contentDescription = "Making the photo" }, Ink.amber, 3.dp)
+        }
+    }
 }
 
 private fun open(context: android.content.Context, uri: Uri, failed: () -> Unit) {

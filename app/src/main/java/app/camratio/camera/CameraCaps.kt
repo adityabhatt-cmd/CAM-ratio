@@ -74,6 +74,17 @@ class CameraCaps(val id: String, val chars: CameraCharacteristics) {
         if (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW !in abilities) null
         else streams?.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
 
+    /** Sizes for merging bursts, largest first. */
+    private val yuvSizes = streams?.getOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty()
+        .filter { is43(it) && it.width % 2 == 0 && it.height % 2 == 0 }.sortedByDescending { it.width.toLong() * it.height }
+
+    fun yuvSize(maxPixels: Long): Size? =
+        (yuvSizes.firstOrNull { it.width.toLong() * it.height <= maxPixels } ?: yuvSizes.lastOrNull())
+            ?.takeIf { it.width >= 1900 } // anything smaller would be worse than one plain photo
+
+    val quietModes = get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)?.toSet() ?: emptySet()
+    val edgeModes = get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)?.toSet() ?: emptySet()
+
     val previewSize: Size? = streams?.getOutputSizes(SurfaceTexture::class.java)?.toList()?.let { all ->
         val fit = all.filter { is43(it) && it.width <= 1920 }.ifEmpty { all.filter { it.width <= 1920 } }.ifEmpty { all }
         val fast = fit.filter { it.width >= 1200 && frameNs(it) in 1..16_700_000L }

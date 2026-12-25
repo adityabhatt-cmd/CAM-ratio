@@ -57,3 +57,16 @@ object Frame {
         else -> Pt(x, y)
     }
 }
+
+/** Where a tap on the portrait screen lands in the finished, upright and cropped photo. */
+fun tapInPhoto(p: Pt, turn: Int, photoRatio: Float): Pt {
+    val q = when (turn) {
+        90 -> Pt(1 - p.y, p.x)
+        180 -> Pt(1 - p.x, 1 - p.y)
+        270 -> Pt(p.y, 1 - p.x)
+        else -> p
+    }
+    val full = if (turn % 180 == 0) .75f else 4 / 3f
+    val f = Frame.fit(full, 1f, photoRatio)
+    return Pt(((q.x * full - f.left) / f.width).coerceIn(0f, 1f), ((q.y - f.top) / f.height).coerceIn(0f, 1f))
+}

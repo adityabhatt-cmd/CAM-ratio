@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,9 +49,9 @@ fun Modifier.upright(): Modifier {
 @Composable
 fun Label(
     text: String, modifier: Modifier = Modifier, color: Color = Ink.text, size: TextUnit = 12.sp,
-    weight: FontWeight = FontWeight.Medium, maxLines: Int = 1,
+    weight: FontWeight = FontWeight.Medium, maxLines: Int = 1, align: TextAlign? = null,
 ) = Text(
-    text, modifier, color = color, fontSize = size, fontWeight = weight, maxLines = maxLines,
+    text, modifier, color = color, fontSize = size, fontWeight = weight, maxLines = maxLines, textAlign = align,
     style = TextStyle(fontFeatureSettings = "tnum", lineHeight = size * 1.25f),
 )
 

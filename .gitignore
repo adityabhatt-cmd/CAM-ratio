@@ -8,3 +8,4 @@ local.properties
 *.keystore
 signing.properties
 .idea/
+app/src/test/java/app/camratio/Local*.kt

@@ -59,6 +59,18 @@ class PreviewRenderer(
     private val bytes = ByteArray(STAT_W * STAT_H * 4)
     private var hasFrame = false
 
+    /** One upright picture from the preview, for panoramas. */
+    class Grab(val w: Int, val h: Int, val done: (IntArray) -> Unit)
+    @Volatile private var wanted: Grab? = null
+    private var grabTex = 0
+    private var grabFbo = 0
+    private var grabSize = 0 to 0
+
+    fun grab(g: Grab?) {
+        wanted = g
+        if (g != null) view.requestRender()
+    }
+
     private val quad = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer()
         .apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
 
@@ -75,6 +87,7 @@ class PreviewRenderer(
         filter(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         target(STAT_W, STAT_H).let { (t, f) -> statTex = t; statFbo = f }
         frameTex = 0
+        grabTex = 0
         hasFrame = false
         tick = 0
         GLES30.glGenBuffers(2, pbo, 0)
@@ -118,6 +131,8 @@ class PreviewRenderer(
         GLES30.glViewport(0, 0, width, height)
         drawCamera()
 
+        wanted?.let { wanted = null; take(it) }
+
         // 2. small copy for the histogram and light meter, read back two rounds later so nothing waits
         if (tick % STAT_EVERY == 0) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, statFbo)
@@ -143,6 +158,34 @@ class PreviewRenderer(
             if (s.peaking == null) 9f else s.peakingThreshold,
         )
         draw(show)
+    }
+
+    private fun take(g: Grab) {
+        if (grabTex == 0 || grabSize != g.w to g.h) {
+            if (grabTex != 0) {
+                GLES30.glDeleteTextures(1, intArrayOf(grabTex), 0)
+                GLES30.glDeleteFramebuffers(1, intArrayOf(grabFbo), 0)
+            }
+            target(g.w, g.h).let { (t, f) -> grabTex = t; grabFbo = f }
+            grabSize = g.w to g.h
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, grabFbo)
+        GLES30.glViewport(0, 0, g.w, g.h)
+        drawCamera()
+        val raw = ByteBuffer.allocateDirect(g.w * g.h * 4).order(ByteOrder.LITTLE_ENDIAN)
+        GLES30.glReadPixels(0, 0, g.w, g.h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, raw)
+        val px = IntArray(g.w * g.h)
+        val ints = raw.asIntBuffer()
+        // OpenGL starts at the bottom row, and stores colours as A B G R.
+        for (y in 0 until g.h) {
+            ints.position((g.h - 1 - y) * g.w)
+            ints.get(px, y * g.w, g.w)
+        }
+        for (i in px.indices) {
+            val c = px[i]
+            px[i] = (255 shl 24) or (c and 0xFF shl 16) or (c and 0xFF00) or (c shr 16 and 0xFF)
+        }
+        g.done(px)
     }
 
     private fun drawCamera() {

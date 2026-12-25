@@ -170,4 +170,16 @@ class CoreTest {
         assertTrue(down.pitch < -20)
         assertEquals(270, Level.from(0f, .1f, 9.8f, left).orientation) // flat: keep orientation
     }
+
+    @Test fun tapLandsOnTheSameThingInThePhoto() {
+        fun near(a: Pt, x: Float, y: Float) { assertEquals(x, a.x, .01f); assertEquals(y, a.y, .01f) }
+        near(tapInPhoto(Pt(.2f, .3f), 0, .75f), .2f, .3f)
+        // Turned clockwise: the phone's top edge is now on the right, and its left edge on top.
+        near(tapInPhoto(Pt(0f, 0f), 90, 4 / 3f), 1f, 0f)
+        near(tapInPhoto(Pt(0f, 0f), 270, 4 / 3f), 0f, 1f)
+        near(tapInPhoto(Pt(.2f, .3f), 180, .75f), .8f, .7f)
+        // A square crop cuts the top and bottom of an upright photo.
+        near(tapInPhoto(Pt(.5f, .125f), 0, 1f), .5f, 0f)
+        near(tapInPhoto(Pt(.5f, .5f), 0, 1f), .5f, .5f)
+    }
 }

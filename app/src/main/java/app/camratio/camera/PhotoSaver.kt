@@ -44,6 +44,44 @@ class PhotoSaver(private val context: Context) {
         runCatching { shot.raw?.close() }
     }
 
+    /** What to note inside a photo that the app put together itself. */
+    data class Info(
+        val turn: Int, val iso: Int = 0, val ns: Long = 0, val focal: Float = 0f, val aperture: Float = 0f, val equivMm: Float = 0f,
+        val taken: Date = Date(),
+    )
+
+    fun name(kind: String, at: Date) = "CamRatio_${SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(at)}$kind"
+
+    /** Saves a finished JPEG with its details. [Info.turn] is how far a gallery must turn it to be upright. */
+    fun saveJpeg(name: String, info: Info, body: (OutputStream) -> Unit): Uri {
+        val temp = File.createTempFile("photo", ".jpg", context.cacheDir)
+        try {
+            temp.outputStream().buffered().use(body)
+            ExifInterface(temp).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(info.turn).toString())
+                setAttribute(ExifInterface.TAG_MAKE, android.os.Build.MANUFACTURER)
+                setAttribute(ExifInterface.TAG_MODEL, android.os.Build.MODEL)
+                setAttribute(ExifInterface.TAG_SOFTWARE, "Cam Ratio")
+                val at = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(info.taken)
+                val zone = SimpleDateFormat("XXX", Locale.US).format(info.taken)
+                for (t in listOf(ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED)) setAttribute(t, at)
+                for (t in listOf(ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL)) setAttribute(t, zone)
+                if (info.iso > 0) setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, info.iso.toString())
+                if (info.ns > 0) setAttribute(ExifInterface.TAG_EXPOSURE_TIME, (info.ns / 1e9).toString())
+                if (info.focal > 0) setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(info.focal * 1000).toInt()}/1000")
+                if (info.aperture > 0) setAttribute(ExifInterface.TAG_F_NUMBER, info.aperture.toString())
+                if (info.equivMm > 0) setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, Math.round(info.equivMm).toString())
+                saveAttributes()
+            }
+            return write("$name.jpg", "image/jpeg") { out -> temp.inputStream().use { it.copyTo(out) } }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    fun saveVideo(name: String, file: File): Uri =
+        write("$name.mp4", "video/mp4", MediaStore.Video.Media.EXTERNAL_CONTENT_URI) { out -> file.inputStream().use { it.copyTo(out) } }
+
     private fun sensorTurn(shot: Shot) =
         shot.chars.get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
 
@@ -80,7 +118,7 @@ class PhotoSaver(private val context: Context) {
         }
     }
 
-    private fun write(name: String, mime: String, body: (OutputStream) -> Unit): Uri {
+    private fun write(name: String, mime: String, into: Uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI, body: (OutputStream) -> Unit): Uri {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
@@ -88,7 +126,7 @@ class PhotoSaver(private val context: Context) {
             put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/CamRatio")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Storage refused the photo")
+        val uri = resolver.insert(into, values) ?: error("Storage refused the photo")
         try {
             resolver.openOutputStream(uri)!!.buffered().use(body)
             resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
