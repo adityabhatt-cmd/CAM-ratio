@@ -197,7 +197,10 @@ object Finish {
                     if (r and 1 == 0 && x and 1 == 0) {
                         val p = (r shr 1) * w + x
                         // Colour fades out again towards pure white and near black.
-                        val k = line[x] * look.saturation * (1 - ((max(t, min(v, 255f)) - 225) / 30).coerceIn(0f, .9f)) * (t / 22).coerceIn(.35f, 1f)
+                        // A washed-out white with a slight cast turns neutral. Bright colours keep their colour.
+                        val cast = max(abs(vu.u(p) - 128), abs(vu.u(p + 1) - 128))
+                        val bleach = ((v - 240) / 12).coerceIn(0f, 1f) * (1 - (cast - 10) / 14f).coerceIn(0f, 1f)
+                        val k = line[x] * look.saturation * (1 - bleach) * (1 - ((t - 225) / 60).coerceIn(0f, .7f)) * (t / 22).coerceIn(.35f, 1f)
                         out.vu[p] = (128 + (vu.u(p) - 128) * k).coerceIn(0f, 255f).toInt().toByte()
                         out.vu[p + 1] = (128 + (vu.u(p + 1) - 128) * k).coerceIn(0f, 255f).toInt().toByte()
                     }

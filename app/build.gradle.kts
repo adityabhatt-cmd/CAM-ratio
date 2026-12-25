@@ -24,6 +24,9 @@ android {
         ndk { abiFilters += if (project.hasProperty("simulator")) listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
     }
 
+    // The simulator has no fast processor, so its build works out depth from a much smaller picture.
+    defaultConfig.buildConfigField("int", "DEPTH_SIDE", if (project.hasProperty("simulator")) "126" else "0")
+
     signingConfigs {
         if (signingFile != null) create("release") {
             storeFile = signingFile.resolveSibling(signingProps.getProperty("storeFile"))

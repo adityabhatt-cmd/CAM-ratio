@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import app.camratio.BuildConfig
 import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.max
@@ -21,7 +22,7 @@ class DepthEstimator(private val context: Context, private val small: Boolean) {
     fun run(upright: Bitmap): DepthMap {
         val env = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
         val s = session ?: open(env).also { session = it }
-        val long = if (small) 392f else 518f
+        val long = BuildConfig.DEPTH_SIDE.takeIf { it > 0 }?.toFloat() ?: if (small) 392f else 518f
         val k = long / max(upright.width, upright.height)
         val w = (upright.width * k / 14).roundToInt().coerceAtLeast(4) * 14
         val h = (upright.height * k / 14).roundToInt().coerceAtLeast(4) * 14

@@ -5,6 +5,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.os.SystemClock
+import android.util.Log
 import android.util.Size
 import android.view.Surface
 import app.camratio.core.Box
@@ -161,6 +162,7 @@ class PreviewRenderer(
     }
 
     private fun take(g: Grab) {
+        val started = SystemClock.elapsedRealtime()
         if (grabTex == 0 || grabSize != g.w to g.h) {
             if (grabTex != 0) {
                 GLES30.glDeleteTextures(1, intArrayOf(grabTex), 0)
@@ -185,6 +187,7 @@ class PreviewRenderer(
             val c = px[i]
             px[i] = (255 shl 24) or (c and 0xFF shl 16) or (c and 0xFF00) or (c shr 16 and 0xFF)
         }
+        Log.i("CamRatio", "grabbed ${g.w}x${g.h} in ${SystemClock.elapsedRealtime() - started} ms")
         g.done(px)
     }
 

@@ -83,4 +83,19 @@ class PhotoTest {
         val mean = out.y.map { it.toInt() and 255 }.average()
         assertTrue("$mean", mean in 90.0..200.0)
     }
+
+    @Test fun whiteStaysWhiteAndBrightYellowStaysYellow() {
+        val w = 320
+        val h = 256
+        // Left: washed-out white with a slight pink cast. Right: strong bright yellow.
+        val out = BurstPhoto.develop(2, 2, 0f, Finishing.DAY, w, h) { _, f ->
+            for (i in f.y.indices) f.y[i] = (if (i % w < w / 2) 254 else 238).toByte()
+            for (i in f.vu.indices) f.vu[i] = (if (i % w < w / 2) 134 else if (i % 2 == 0) 140 else 60).toByte()
+        }
+        fun y(x: Int) = out.y[128 * w + x].toInt() and 255
+        fun c(x: Int) = out.vu[64 * w + x].toInt() and 255
+        assertTrue("white ${y(60)}", y(60) >= 248)
+        assertEquals(128.0, c(60).toDouble(), 1.0)
+        assertTrue("yellow ${c(261)}", c(261) < 90)
+    }
 }

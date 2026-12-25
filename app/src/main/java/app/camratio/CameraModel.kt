@@ -350,6 +350,7 @@ class CameraModel(app: Application) : AndroidViewModel(app), CameraEngine.Listen
     fun pickCount(n: Int?) { intervalCount = n }
 
     fun say(text: String) {
+        Log.i("CamRatio", "message: $text")
         message = text
         messageJob?.cancel()
         messageJob = viewModelScope.launch {
@@ -496,7 +497,7 @@ class CameraModel(app: Application) : AndroidViewModel(app), CameraEngine.Listen
         motion.aim(mode == Mode.PANO)
     }
 
-    private suspend fun grab(w: Int, h: Int): IntArray? = withTimeoutOrNull(1500) {
+    private suspend fun grab(w: Int, h: Int): IntArray? = withTimeoutOrNull(8000) {
         suspendCancellableCoroutine { c -> renderer?.grab(PreviewRenderer.Grab(w, h) { if (c.isActive) c.resume(it) }) ?: c.resume(null) }
     }
 

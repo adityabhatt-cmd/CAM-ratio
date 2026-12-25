@@ -112,6 +112,11 @@ fun CameraScreen(m: CameraModel, glView: GLSurfaceView) {
         turn.animateTo(turn.value + d, tween(260))
     }
 
+    // The live picture sits on its own surface and would show around the 3D photo.
+    LaunchedEffect(m.photo3d != null) {
+        glView.visibility = if (m.photo3d != null) android.view.View.INVISIBLE else android.view.View.VISIBLE
+    }
+
     BackHandler(m.photo3d == null && (tools || m.clean || strip != Strip.OVERLAYS)) {
         when {
             tools -> tools = false

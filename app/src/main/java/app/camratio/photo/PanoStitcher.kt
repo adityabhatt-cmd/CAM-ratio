@@ -184,7 +184,9 @@ class PanoStitcher(private val fw: Int, private val fh: Int, private val focal: 
                     if (t <= 0f) continue
                     var v = 255 shl 24
                     for (sh in 0..16 step 8) {
-                        val new = min(255f, (q shr sh and 255) * gain)
+                        val raw = (q shr sh and 255).toFloat()
+                        // Washed-out white has no detail to match, and darkening it leaves grey bands.
+                        val new = min(255f, raw * (gain + (1 - gain) * ((raw - 225) / 25).coerceIn(0f, 1f)))
                         val old = (p shr sh and 255).toFloat()
                         v = v or ((old + (new - old) * t + .5f).toInt() shl sh)
                     }

@@ -5,6 +5,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.SystemClock
+import app.camratio.BuildConfig
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -18,8 +19,9 @@ class Motion(private val sensors: SensorManager) : SensorEventListener {
         ?: sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     val canAim get() = turning != null
 
-    /** Radians, clockwise positive. Keeps counting past a full turn. */
-    @Volatile var yaw = 0f; private set
+    /** Radians, clockwise positive. Keeps counting past a full turn. The simulator cannot turn, so its build pretends to. */
+    val yaw get() = if (BuildConfig.DEPTH_SIDE > 0) SystemClock.elapsedRealtime() % 1_000_000 * 6e-6f else measured
+    @Volatile private var measured = 0f
     /** Radians, up positive. */
     @Volatile var pitch = 0f; private set
     /** Radians a second, smoothed. */
@@ -64,14 +66,14 @@ class Motion(private val sensors: SensorManager) : SensorEventListener {
         if (abs(pitch) > 1.3f) return // straight up or down there is no left or right
         val now = atan2(east, north)
         if (!hasYaw) {
-            yaw = now
+            measured = now
             hasYaw = true
             return
         }
-        var d = (now - yaw) % (2 * PI.toFloat())
+        var d = (now - measured) % (2 * PI.toFloat())
         if (d > PI) d -= 2 * PI.toFloat()
         if (d < -PI) d += 2 * PI.toFloat()
-        yaw += d
+        measured += d
     }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit

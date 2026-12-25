@@ -80,7 +80,8 @@ class CameraCaps(val id: String, val chars: CameraCharacteristics) {
 
     fun yuvSize(maxPixels: Long): Size? =
         (yuvSizes.firstOrNull { it.width.toLong() * it.height <= maxPixels } ?: yuvSizes.lastOrNull())
-            ?.takeIf { it.width >= 1900 } // anything smaller would be worse than one plain photo
+            // Much smaller than the camera's own photos would be worse than merging those.
+            ?.takeIf { it.width >= 1900 || it.width >= (jpegSize?.width ?: 0) }
 
     val quietModes = get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)?.toSet() ?: emptySet()
     val edgeModes = get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)?.toSet() ?: emptySet()

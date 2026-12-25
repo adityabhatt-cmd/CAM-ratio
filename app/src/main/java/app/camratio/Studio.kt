@@ -100,7 +100,7 @@ class Studio(private val app: Application, private val saver: PhotoSaver) {
     }
 
     /** Sharp enough for a big print, small enough for this phone. */
-    fun panoWidth(preview: Int) = minOf(preview, if (basic) 720 else 1080)
+    fun panoWidth(preview: Int) = if (BuildConfig.DEPTH_SIDE > 0) 360 else minOf(preview, if (basic) 720 else 1080)
 
     suspend fun panorama(s: PanoStitcher, take: Take): Uri? = withContext(Dispatchers.Default) {
         bench.withLock {

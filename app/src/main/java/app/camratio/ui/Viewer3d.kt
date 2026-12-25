@@ -7,10 +7,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -58,12 +57,9 @@ fun Viewer3d(m: CameraModel, photo: Photo3d) {
     BackHandler { m.close3d() }
     Column(
         Modifier.fillMaxSize().background(Ink.black).press {}.padding(vertical = 20.dp),
-        Arrangement.SpaceBetween, Alignment.CenterHorizontally,
+        Arrangement.Bottom, Alignment.CenterHorizontally,
     ) {
-        Label(
-            if (m.motion.canAim) "Tilt the phone or drag to look around" else "Drag to look around",
-            Modifier.padding(top = 24.dp), color = Ink.dim, size = 14.sp,
-        )
+        Spacer(Modifier.weight(.1f))
         key(photo) {
             val point = remember { Viewpoint(m.motion) }
             Box(
@@ -90,8 +86,10 @@ fun Viewer3d(m: CameraModel, photo: Photo3d) {
                 AndroidView({ view }, Modifier.fillMaxSize())
             }
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-            Chip("Back to camera", true) { m.close3d() }
-        }
+        Label(
+            if (m.motion.canAim) "Tilt the phone or drag to look around" else "Drag to look around",
+            Modifier.padding(bottom = 16.dp), size = 14.sp,
+        )
+        Chip("Back to camera", true) { m.close3d() }
     }
 }
