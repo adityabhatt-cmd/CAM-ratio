@@ -167,7 +167,9 @@ object Finish {
             val plain = if (high > 1) shoulder(v, high) else v
             // Deep shadows stay dark: lifting them only shows noise.
             val keep = (v / .035f).coerceIn(0f, 1f)
-            val t = plain + (fused[it] - plain) * look.tone * keep
+            // Pure white stays white. Darkened, it would turn grey and show a colour cast.
+            val white = if (high > 1.02f) 0f else ((v - .88f) / .1f).coerceIn(0f, 1f)
+            val t = plain + (fused[it] - plain) * look.tone * keep * (1 - white)
             (t / v).coerceIn(.3f, 2.6f)
         }
         val g = GuidedMap.fit(small, gain, sw, sh, 5, .004f)
@@ -195,7 +197,7 @@ object Finish {
                     if (r and 1 == 0 && x and 1 == 0) {
                         val p = (r shr 1) * w + x
                         // Colour fades out again towards pure white and near black.
-                        val k = line[x] * look.saturation * (1 - ((t - 225) / 60).coerceIn(0f, .7f)) * (t / 22).coerceIn(.35f, 1f)
+                        val k = line[x] * look.saturation * (1 - ((max(t, min(v, 255f)) - 225) / 30).coerceIn(0f, .9f)) * (t / 22).coerceIn(.35f, 1f)
                         out.vu[p] = (128 + (vu.u(p) - 128) * k).coerceIn(0f, 255f).toInt().toByte()
                         out.vu[p + 1] = (128 + (vu.u(p + 1) - 128) * k).coerceIn(0f, 255f).toInt().toByte()
                     }

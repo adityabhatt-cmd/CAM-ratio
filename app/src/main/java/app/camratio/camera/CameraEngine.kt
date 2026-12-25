@@ -811,8 +811,19 @@ class CameraEngine(context: Context, private val limits: BurstLimits, private va
             Log.w(TAG, "burst failed", e)
             return finish(now, false)
         }
-        // If a frame never arrives, use the ones that did.
-        handler.postDelayed({ finish(now, true) }, plan.totalNs / 1_000_000 * 2 + 6_000)
+        watch(now, (plan.frames.maxOf { it.ns ?: 0L }) / 1_000_000 * 2 + 5_000)
+    }
+
+    /** If frames stop arriving, use the ones that did. Slow phones get all the time they need while frames still come. */
+    private fun watch(c: Collecting, patience: Long) {
+        val before = c.images.size + c.place.size
+        handler.postDelayed({
+            if (collecting !== c) return@postDelayed
+            if (c.images.size + c.place.size == before) {
+                Log.w(TAG, "burst stopped at ${c.images.size} of ${c.plan.frames.size} frames")
+                finish(c, true)
+            } else watch(c, patience)
+        }, patience)
     }
 
     private fun collected(reader: ImageReader) {
@@ -831,6 +842,7 @@ class CameraEngine(context: Context, private val limits: BurstLimits, private va
         val all = if (placed.size == c.images.size) placed else c.images.sortedBy { it.timestamp }.mapIndexed { i, x -> i to x }
         val normal = all.count { it.first < c.plan.normal }
         val b = Burst(all.map { it.second }, normal, c.plan.darkStops, c.iso, c.ns, c.chars)
+        Log.i(TAG, "burst: ${c.plan.normal} normal + ${c.plan.frames.size - c.plan.normal} dark planned, ${all.size} arrived, ${c.lost.size} lost, ISO ${c.iso}, ${c.ns / 1000} us")
         if (ok && normal > 0) c.done(b) else {
             giveBack(b)
             c.done(null)

@@ -19,7 +19,7 @@ class DepthEstimator(private val context: Context, private val small: Boolean) {
 
     @Synchronized
     fun run(upright: Bitmap): DepthMap {
-        val env = OrtEnvironment.getEnvironment()
+        val env = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
         val s = session ?: open(env).also { session = it }
         val long = if (small) 392f else 518f
         val k = long / max(upright.width, upright.height)
