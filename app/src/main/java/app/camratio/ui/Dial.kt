@@ -89,14 +89,20 @@ fun Dial(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     motion?.cancel()
-                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { c, _ -> c.consume() }
+                    val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                    var past = 0f
+                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { c, over ->
+                        c.consume()
+                        past = over // a quick swipe can cover most of its distance in this first move
+                    }
                     if (drag == null) {
                         motion = scope.launch { at.animateTo(at.value.roundToInt().toFloat()) }
                         return@awaitEachGesture
                     }
                     held = true
-                    val speed = VelocityTracker()
-                    var v = at.value
+                    speed.addPosition(drag.uptimeMillis, drag.position)
+                    var v = (at.value - past / step).coerceIn(0f, last.toFloat())
+                    report(v)
                     horizontalDrag(drag.id) { c ->
                         speed.addPosition(c.uptimeMillis, c.position)
                         v = (v - c.positionChange().x / step).coerceIn(0f, last.toFloat())
@@ -109,6 +115,7 @@ fun Dial(
                     motion = scope.launch {
                         try {
                             at.updateBounds(0f, last.toFloat())
+                            at.snapTo(v)
                             at.animateDecay(fling, exponentialDecay(frictionMultiplier = 2.2f)) { report(value) }
                             at.animateTo(at.value.roundToInt().toFloat(), spring(stiffness = 500f)) { report(value) }
                         } finally {
