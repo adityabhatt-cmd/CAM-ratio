@@ -4,7 +4,7 @@ A manual camera for Android with precise composition overlays.
 
 ## Install
 
-1. On your phone, open [Releases](https://github.com/adityabhatt-cmd/CAM-ratio/releases/latest) and download `CamRatio.apk`.
+1. On your phone, download [CamRatio.apk](https://github.com/adityabhatt-cmd/CAM-ratio/raw/main/download/CamRatio.apk) (2 MB).
 2. Open the file and allow installs from your browser when Android asks.
 3. On Samsung phones, if the install is blocked, turn off **Settings > Security and privacy > Auto Blocker**, install, then turn it back on.
 

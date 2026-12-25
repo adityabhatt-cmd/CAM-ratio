@@ -3,6 +3,7 @@ build/
 .kotlin/
 local.properties
 *.apk
+!download/CamRatio.apk
 *.jks
 *.keystore
 signing.properties
