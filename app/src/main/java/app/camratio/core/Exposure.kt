@@ -40,9 +40,8 @@ object Exposure {
             val r = (s * 10).roundToInt()
             return if (r % 10 == 0) "${r / 10}\"" else "${r / 10}.${r % 10}\""
         }
-        val d = 1 / s
-        val nice = fractions.minBy { abs(ln(it / d)) }
-        return "1/" + if (abs(nice / d - 1) < .04) nice else d.roundToInt()
+        // Auto exposure picks odd values such as 1/2094. Show the nearest one marked on a dial.
+        return "1/" + fractions.minBy { abs(ln(it * s)) }
     }
 
     fun evLabel(thirds: Int): String {

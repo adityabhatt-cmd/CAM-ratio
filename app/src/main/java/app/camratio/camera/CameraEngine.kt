@@ -20,6 +20,7 @@ import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -117,7 +118,8 @@ class CameraEngine(context: Context, private val listener: Listener) {
 
     private var settings = ManualSettings()
     private var softAe: SoftAe? = null
-    private var phoneTaste = 0f
+    /** Stops above mid grey that the phone's own auto exposure aims for. */
+    private var phoneTaste: Float? = null
     private var applyQueued = false
     private var lastIso = 0
     private var lastNs = 0L
@@ -187,11 +189,13 @@ class CameraEngine(context: Context, private val listener: Listener) {
         if (settings.aeLock || pending != null || session == null) return@post
         if (!usesSoftAe()) {
             // Learn how bright the phone itself likes this scene, so taking over causes no jump.
-            if (settings.iso == null) phoneTaste +=
-                ((Metering.offset(level) - settings.evThirds / 3f).coerceIn(-1.5f, 1.5f) - phoneTaste) * .2f
+            if (settings.iso == null) {
+                val now = (Metering.offset(level) - settings.evThirds / 3f).coerceIn(-2.5f, 2.5f)
+                phoneTaste = phoneTaste?.let { it + (now - it) * .2f } ?: now
+            }
             return@post
         }
-        ae.step(level, settings.evThirds / 3f + phoneTaste)
+        ae.step(level, settings.evThirds / 3f + (phoneTaste ?: 0f))
         queueApply()
     }
 
@@ -500,7 +504,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
         val k = s.kelvin ?: s.wb.kelvin ?: return
         val cct = c.cct
         val matrices = if (c.manualPost) kelvinMatrices(c, k) else null
-        if (cct != null && (matrices == null || (cct.lower <= KELVIN.lower && cct.upper >= KELVIN.upper))) {
+        if (Build.VERSION.SDK_INT >= 36 && cct != null && (matrices == null || (cct.lower <= KELVIN.lower && cct.upper >= KELVIN.upper))) {
             b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
             b.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_CCT)
             b.set(CaptureRequest.COLOR_CORRECTION_COLOR_TEMPERATURE, k.coerceIn(cct.lower, cct.upper))
@@ -603,7 +607,7 @@ class CameraEngine(context: Context, private val listener: Listener) {
                     fps = fps,
                     activePhysicalId = openPhysicalId
                         ?: result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID),
-                    kelvin = if (c.cct != null) result.get(CaptureResult.COLOR_CORRECTION_COLOR_TEMPERATURE) else null,
+                    kelvin = if (Build.VERSION.SDK_INT >= 36 && c.cct != null) result.get(CaptureResult.COLOR_CORRECTION_COLOR_TEMPERATURE) else null,
                 ),
             )
         }

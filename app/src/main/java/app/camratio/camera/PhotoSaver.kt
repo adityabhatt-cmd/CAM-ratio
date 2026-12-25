@@ -63,7 +63,8 @@ class PhotoSaver(private val context: Context) {
         val crop = Frame.crop(size.outWidth, size.outHeight, ratio, sideways) ?: return out.write(bytes)
         val temp = File.createTempFile("crop", ".jpg", context.cacheDir)
         try {
-            val decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
+            @Suppress("DEPRECATION") // the newer call needs Android 12
+            val decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
             val part = decoder.decodeRegion(Rect(crop[0], crop[1], crop[2], crop[3]), BitmapFactory.Options())
             decoder.recycle()
             temp.outputStream().use { part.compress(Bitmap.CompressFormat.JPEG, 97, it) }

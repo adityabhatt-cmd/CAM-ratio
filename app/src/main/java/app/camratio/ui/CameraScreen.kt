@@ -488,12 +488,12 @@ private fun Carousel(m: CameraModel, h: Haptics) = Row(Modifier.fillMaxSize(), v
             val on = t == look.overlay
             Column(
                 Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Ink.panel else Color.Transparent)
-                    .press { h.click(); m.restyle(look.copy(overlay = t)) }.width(60.dp).padding(vertical = 6.dp),
+                    .press { h.click(); m.restyle(look.copy(overlay = t)) }.width(58.dp).padding(vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 val flip = if (t == OverlayType.SPIRAL) look.spiralFlip else if (t == OverlayType.TRIANGLES) look.triangleFlip else 0
-                OverlayThumb(t, flip, if (on) Ink.amber else Ink.dim, Modifier.size(42.dp, 30.dp).upright())
-                Spacer(Modifier.height(4.dp))
+                OverlayThumb(t, flip, if (on) Ink.amber else Ink.dim, Modifier.size(28.dp, 37.dp))
+                Spacer(Modifier.height(3.dp))
                 Label(t.label, color = if (on) Ink.amber else Ink.dim, size = 11.sp)
             }
         }
